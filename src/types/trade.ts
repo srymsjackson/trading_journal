@@ -30,6 +30,13 @@ export interface TradeInput {
   screenshot_urls: string[]
   account_label: string | null
   market_condition: string | null
+  pnl_override_enabled: boolean
+  pnl_override_gross: number | null
+  pnl_override_net: number | null
+  import_source: string | null
+  imported_at: string | null
+  trade_fingerprint: string | null
+  import_warnings: string[]
 }
 
 export interface TradeRecord extends TradeInput {
@@ -46,6 +53,7 @@ export interface TradeRecord extends TradeInput {
 export interface TradeFilters {
   search: string
   symbol: string
+  accountLabel: string
   setupType: string
   timeframe: string
   side: 'all' | TradeSide

@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom'
 import { EmptyState } from '../components/EmptyState'
 import { MetricCard } from '../components/MetricCard'
-import { SectionHeader } from '../components/SectionHeader'
 import { SimpleBarChart } from '../components/charts/SimpleBarChart'
 import { SimpleLineChart } from '../components/charts/SimpleLineChart'
 import { useTradeCollection } from '../hooks/useTradeCollection'
@@ -46,16 +45,16 @@ export function DashboardPage() {
 
   return (
     <div className="grid gap-6">
-      <SectionHeader
-        eyebrow="Performance snapshot"
-        title="What your trading is saying right now"
-        description="This dashboard is built to answer whether the process is improving, where edge exists, and where discipline is leaking money."
-        actions={
+      <div className="flex justify-end">
+        <div className="flex flex-wrap gap-3">
+          <Link to="/trades/import" className="rounded-2xl border border-border px-5 py-3 text-sm text-text transition hover:border-border-strong hover:bg-white/5">
+            Import CSV
+          </Link>
           <Link to="/trades/new" className="rounded-2xl bg-accent px-5 py-3 text-sm font-medium text-black transition hover:opacity-90">
             Log trade
           </Link>
-        }
-      />
+        </div>
+      </div>
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="Total PnL" value={formatCurrency(summary.totalPnl)} tone={summary.totalPnl >= 0 ? 'positive' : 'negative'} />

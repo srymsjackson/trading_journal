@@ -37,6 +37,12 @@ Pulse Journal is a private decision-support tool for one trader. The architectur
 - rule-based insights engine
 - polish, build verification, and cleanup
 
+### Phase 6
+
+- CSV import pipeline for broker-style order history exports
+- raw row parsing, validation, classification, and trade reconstruction
+- preview-first save flow with duplicate detection
+
 ## Folder structure
 
 ```text
@@ -53,6 +59,15 @@ src/
   pages/            route-level screens
   services/         analytics rules and Supabase CRUD
   types/            shared TypeScript domain types
+  features/
+    import/
+      components/   upload, issue summary, and preview table UI
+      parsers/      CSV format detection and raw row normalization
+      reconstruction/ trade pairing and partial-fill handling
+      utils/        duplicate detection and preview helpers
+      validators/   file and row-level validation rules
+      fixtures/     realistic sample CSV data for tests
+      types/        import-specific TypeScript models
 ```
 
 ## Routes
@@ -62,6 +77,7 @@ src/
 - `/dashboard`
 - `/trades`
 - `/trades/new`
+- `/trades/import`
 - `/trades/:id`
 - `/mistakes`
 - `/insights`
@@ -74,6 +90,16 @@ src/
 3. Trade pages load user-scoped trades from Supabase.
 4. Analytics are derived in deterministic TypeScript helpers, not opaque AI services.
 5. UI components render insights only when the underlying sample size is large enough to be meaningful.
+
+## Import pipeline
+
+1. Upload CSV into the dedicated import route.
+2. Parse the file into normalized raw rows for the supported order-history format.
+3. Validate headers and row values, surfacing broken and unsupported rows explicitly.
+4. Classify rows into trade-affecting fills, stops, limits, fees, and non-trade balance events.
+5. Reconstruct completed flat-to-flat trades by grouping rows by account and symbol, then walking them chronologically.
+6. Build preview trades with centralized PnL calculations and deterministic duplicate fingerprints.
+7. Confirm import only after user review; duplicates and invalid trades are skipped safely.
 
 ## Design direction
 

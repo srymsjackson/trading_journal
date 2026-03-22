@@ -58,6 +58,7 @@ npm run dev
 - Supabase email/password authentication
 - Protected application shell
 - Fast trade entry with derived metrics
+- CSV import pipeline with parse, validation, reconstruction, preview, and duplicate checks
 - Dashboard with key performance metrics and charts
 - Trade history with filters and sort
 - Detailed trade review page

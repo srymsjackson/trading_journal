@@ -5,6 +5,7 @@ import { LoginPage } from '../pages/LoginPage'
 import { SignupPage } from '../pages/SignupPage'
 import { DashboardPage } from '../pages/DashboardPage'
 import { TradesPage } from '../pages/TradesPage'
+import { TradeImportPage } from '../pages/TradeImportPage'
 import { NewTradePage } from '../pages/NewTradePage'
 import { TradeDetailPage } from '../pages/TradeDetailPage'
 import { InsightsPage } from '../pages/InsightsPage'
@@ -28,6 +29,7 @@ export function AppRouter() {
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/trades" element={<TradesPage />} />
+        <Route path="/trades/import" element={<TradeImportPage />} />
         <Route path="/trades/new" element={<NewTradePage />} />
         <Route path="/trades/:id" element={<TradeDetailPage />} />
         <Route path="/insights" element={<InsightsPage />} />

@@ -1,4 +1,6 @@
 import { defaultTradeFilters } from '../constants/trading'
+import { calculateTradeBreakdown } from '../lib/tradeCalculations'
+import { normalizeInstrumentSymbol } from '../lib/instruments'
 import type {
   DashboardSummary,
   GroupPerformance,
@@ -8,7 +10,6 @@ import type {
   TradeFilters,
   TradeInput,
   TradeRecord,
-  TradeResult,
   TradeSide,
   TradeSort,
 } from '../types/trade'
@@ -45,46 +46,6 @@ function startOfMonth(date: Date) {
 
 function formatDayOfWeek(value: string) {
   return new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(toDate(value))
-}
-
-function getResultFromNetPnl(netPnl: number): TradeResult {
-  if (netPnl > 0) {
-    return 'win'
-  }
-  if (netPnl < 0) {
-    return 'loss'
-  }
-  return 'breakeven'
-}
-
-function getRiskRewardRatio(input: TradeInput) {
-  if (input.stop_loss === null || input.take_profit === null) {
-    return null
-  }
-
-  const riskPerUnit =
-    input.side === 'long'
-      ? input.entry_price - input.stop_loss
-      : input.stop_loss - input.entry_price
-  const rewardPerUnit =
-    input.side === 'long'
-      ? input.take_profit - input.entry_price
-      : input.entry_price - input.take_profit
-
-  if (riskPerUnit <= 0 || rewardPerUnit <= 0) {
-    return null
-  }
-
-  return round(rewardPerUnit / riskPerUnit, 2)
-}
-
-function getGrossPnl(input: TradeInput) {
-  const priceDifference =
-    input.side === 'long'
-      ? input.exit_price - input.entry_price
-      : input.entry_price - input.exit_price
-
-  return round(priceDifference * input.quantity, 2)
 }
 
 function buildPerformance(name: string, trades: TradeRecord[]): GroupPerformance {
@@ -171,24 +132,10 @@ function currentStreaks(trades: TradeRecord[]) {
   return { currentWinStreak, currentLossStreak }
 }
 
-export function deriveTradeFields(input: TradeInput) {
-  const grossPnl = getGrossPnl(input)
-  const netPnl = round(grossPnl - input.fees)
-  const result = getResultFromNetPnl(netPnl)
-  const riskRewardRatio = getRiskRewardRatio(input)
-
-  return {
-    gross_pnl: grossPnl,
-    net_pnl: netPnl,
-    result,
-    risk_reward_ratio: riskRewardRatio,
-  }
-}
-
 export function sanitizeTradeInput(input: TradeInput): TradeInput {
   return {
     ...input,
-    symbol: input.symbol.trim().toUpperCase(),
+    symbol: normalizeInstrumentSymbol(input.symbol),
     timeframe: input.timeframe.trim(),
     setup_type: input.setup_type.trim(),
     mistake_type: input.mistake_type?.trim() || null,
@@ -196,6 +143,13 @@ export function sanitizeTradeInput(input: TradeInput): TradeInput {
     mistake_notes: input.mistake_notes?.trim() || null,
     account_label: input.account_label?.trim() || null,
     market_condition: input.market_condition?.trim() || null,
+    pnl_override_enabled: input.pnl_override_enabled,
+    pnl_override_gross: input.pnl_override_enabled ? input.pnl_override_gross : null,
+    pnl_override_net: input.pnl_override_enabled ? input.pnl_override_net : null,
+    import_source: input.import_source?.trim() || null,
+    imported_at: input.imported_at || null,
+    trade_fingerprint: input.trade_fingerprint?.trim() || null,
+    import_warnings: input.import_warnings.filter(Boolean),
     tags: input.tags.filter(Boolean),
     screenshot_urls: input.screenshot_urls.filter(Boolean),
   }
@@ -223,6 +177,15 @@ export function filterTrades(trades: TradeRecord[], filters: TradeFilters = defa
 
     if (filters.symbol && trade.symbol !== filters.symbol.toUpperCase()) {
       return false
+    }
+
+    if (filters.accountLabel) {
+      const selectedAccount = filters.accountLabel.trim().toLowerCase()
+      const tradeAccount = (trade.account_label ?? '').trim().toLowerCase()
+
+      if (tradeAccount !== selectedAccount) {
+        return false
+      }
     }
 
     if (filters.setupType && trade.setup_type !== filters.setupType) {
@@ -486,12 +449,15 @@ export function buildInsights(trades: TradeRecord[]): InsightCardData[] {
 }
 
 export function buildPreviewTrade(input: TradeInput): TradeRecord {
-  const derived = deriveTradeFields(input)
+  const breakdown = calculateTradeBreakdown(input)
   return {
     id: 'preview',
     user_id: 'preview',
     ...input,
-    ...derived,
+    gross_pnl: breakdown.grossPnl,
+    net_pnl: breakdown.netPnl,
+    result: breakdown.result,
+    risk_reward_ratio: breakdown.riskRewardRatio,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }

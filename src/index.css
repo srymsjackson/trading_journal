@@ -16,6 +16,14 @@
   --positive: #44d4a0;
   --negative: #ff7c74;
   --warning: #f1c75b;
+  --glow-right: rgba(68, 212, 160, 0.08);
+  --glow-left: rgba(73, 121, 210, 0.1);
+  --gradient-top: #061018;
+  --gradient-mid: #08131d;
+  --gradient-bottom: #061018;
+  --chart-grid: rgba(136, 173, 205, 0.1);
+  --tooltip-bg: rgba(8, 19, 29, 0.96);
+  --tooltip-border: rgba(136, 173, 205, 0.22);
   --shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
 }
 
@@ -52,9 +60,9 @@
     min-height: 100vh;
     font-family: var(--font-sans);
     background:
-      radial-gradient(circle at top right, rgba(68, 212, 160, 0.08), transparent 26%),
-      radial-gradient(circle at top left, rgba(73, 121, 210, 0.1), transparent 22%),
-      linear-gradient(180deg, #061018 0%, #08131d 48%, #061018 100%);
+      radial-gradient(circle at top right, var(--glow-right), transparent 26%),
+      radial-gradient(circle at top left, var(--glow-left), transparent 22%),
+      linear-gradient(180deg, var(--gradient-top) 0%, var(--gradient-mid) 48%, var(--gradient-bottom) 100%);
     color: var(--text);
     font-synthesis: none;
     text-rendering: optimizeLegibility;
@@ -72,6 +80,13 @@
   select,
   textarea {
     font: inherit;
+  }
+
+  select,
+  option,
+  optgroup {
+    color: var(--text);
+    background-color: #08131d;
   }
 
   button {

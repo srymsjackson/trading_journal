@@ -4,6 +4,7 @@ import { useAuth } from '../../hooks/useAuth'
 const navigation = [
   { to: '/dashboard', label: 'Dashboard' },
   { to: '/trades', label: 'Trades' },
+  { to: '/trades/import', label: 'Import CSV' },
   { to: '/trades/new', label: 'New trade' },
   { to: '/insights', label: 'Insights' },
   { to: '/mistakes', label: 'Mistakes' },

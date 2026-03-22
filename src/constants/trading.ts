@@ -44,11 +44,19 @@ export const defaultTradeInput: TradeInput = {
   screenshot_urls: [],
   account_label: null,
   market_condition: null,
+  pnl_override_enabled: false,
+  pnl_override_gross: null,
+  pnl_override_net: null,
+  import_source: null,
+  imported_at: null,
+  trade_fingerprint: null,
+  import_warnings: [],
 }
 
 export const defaultTradeFilters: TradeFilters = {
   search: '',
   symbol: '',
+  accountLabel: '',
   setupType: '',
   timeframe: '',
   side: 'all',
