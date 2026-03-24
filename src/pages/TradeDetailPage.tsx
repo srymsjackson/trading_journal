@@ -1,45 +1,21 @@
-import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { SectionHeader } from '../components/SectionHeader'
 import { StatusBadge } from '../components/StatusBadge'
 import { useAuth } from '../hooks/useAuth'
-import { getTradeById } from '../services/trades'
-import type { TradeRecord } from '../types/trade'
-
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 2,
-  }).format(value)
-}
+import { useTradeWorkspace } from '../hooks/useTradeWorkspace'
+import { deleteTrade } from '../services/trades'
+import { formatCurrency, formatDate } from '../lib/utils'
 
 export function TradeDetailPage() {
+  const navigate = useNavigate()
   const { id } = useParams()
   const { user } = useAuth()
-  const [trade, setTrade] = useState<TradeRecord | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { trades, loading, error, removeTradeRecord } = useTradeWorkspace()
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
-  useEffect(() => {
-    async function loadTrade() {
-      if (!id || !user) {
-        setLoading(false)
-        return
-      }
-
-      try {
-        const nextTrade = await getTradeById(id, user.id)
-        setTrade(nextTrade)
-      } catch (loadError) {
-        setError(loadError instanceof Error ? loadError.message : 'Unable to load trade.')
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    void loadTrade()
-  }, [id, user])
+  const trade = useMemo(() => trades.find((item) => item.id === id) ?? null, [id, trades])
 
   if (loading) {
     return <div className="panel p-6 text-sm text-text-muted">Loading trade...</div>
@@ -49,16 +25,61 @@ export function TradeDetailPage() {
     return <div className="panel p-6 text-sm text-negative">{error ?? 'Trade not found.'}</div>
   }
 
+  async function handleDelete() {
+    if (!trade) {
+      setDeleteError('Trade not found.')
+      return
+    }
+
+    if (!user) {
+      setDeleteError('You must be logged in to delete trades.')
+      return
+    }
+
+    const confirmed = window.confirm(`Delete ${trade.symbol} from ${trade.trade_date}? This cannot be undone.`)
+    if (!confirmed) {
+      return
+    }
+
+    setDeleting(true)
+    setDeleteError(null)
+
+    try {
+      await deleteTrade(trade.id, user.id)
+      removeTradeRecord(trade.id)
+      navigate('/trades')
+    } catch (deleteRequestError) {
+      setDeleteError(
+        deleteRequestError instanceof Error ? deleteRequestError.message : 'Unable to delete trade.',
+      )
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
     <div className="grid gap-6">
       <SectionHeader
         eyebrow="Trade review"
-        title={`${trade.symbol} on ${trade.trade_date}`}
+        title={`${trade.symbol} on ${formatDate(trade.trade_date)}`}
         description="The detail view keeps the original context next to the derived numbers so review stays grounded in what actually happened."
         actions={
-          <Link to="/trades" className="rounded-2xl border border-border px-5 py-3 text-sm text-text transition hover:border-border-strong hover:bg-white/5">
-            Back to trades
-          </Link>
+          <>
+            <Link to={`/trades/${trade.id}/edit`} className="rounded-2xl bg-accent px-5 py-3 text-sm font-medium text-black transition hover:opacity-90">
+              Edit trade
+            </Link>
+            <button
+              type="button"
+              onClick={() => void handleDelete()}
+              disabled={deleting}
+              className="rounded-2xl border border-negative/40 px-5 py-3 text-sm text-negative transition hover:bg-negative/10 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {deleting ? 'Deleting...' : 'Delete trade'}
+            </button>
+            <Link to="/trades" className="rounded-2xl border border-border px-5 py-3 text-sm text-text transition hover:border-border-strong hover:bg-white/5">
+              Back to trades
+            </Link>
+          </>
         }
       />
 
@@ -73,23 +94,34 @@ export function TradeDetailPage() {
           </div>
 
           <div className="mt-6 grid gap-4 md:grid-cols-2">
+            <DetailRow label="Trade date" value={formatDate(trade.trade_date)} />
+            <DetailRow label="Trade time" value={trade.trade_time ?? 'Not captured'} />
             <DetailRow label="Entry" value={formatCurrency(trade.entry_price)} />
             <DetailRow label="Exit" value={formatCurrency(trade.exit_price)} />
             <DetailRow label="Quantity" value={trade.quantity.toString()} />
             <DetailRow label="Fees" value={formatCurrency(trade.fees)} />
+            <DetailRow label="Gross PnL override" value={trade.gross_pnl_override === null ? 'Auto' : formatCurrency(trade.gross_pnl_override)} />
+            <DetailRow label="Net PnL override" value={trade.net_pnl_override === null ? 'Auto' : formatCurrency(trade.net_pnl_override)} />
             <DetailRow label="Setup" value={trade.setup_type} />
             <DetailRow label="Timeframe" value={trade.timeframe} />
             <DetailRow label="Stop loss" value={trade.stop_loss === null ? 'Not set' : formatCurrency(trade.stop_loss)} />
             <DetailRow label="Take profit" value={trade.take_profit === null ? 'Not set' : formatCurrency(trade.take_profit)} />
             <DetailRow label="Gross PnL" value={formatCurrency(trade.gross_pnl)} />
             <DetailRow label="Net PnL" value={formatCurrency(trade.net_pnl)} />
+            <DetailRow label="Risk amount" value={trade.risk_amount === null ? 'Not set' : formatCurrency(trade.risk_amount)} />
+            <DetailRow label="R multiple" value={trade.r_multiple === null ? 'N/A' : `${trade.r_multiple.toFixed(2)}R`} />
             <DetailRow label="Risk reward" value={trade.risk_reward_ratio === null ? 'N/A' : `${trade.risk_reward_ratio.toFixed(2)}R`} />
             <DetailRow label="Market condition" value={trade.market_condition ?? 'Not captured'} />
           </div>
 
+          {deleteError ? <p className="mt-6 rounded-2xl border border-negative/30 bg-negative/10 px-4 py-3 text-sm text-negative">{deleteError}</p> : null}
+
           <div className="mt-6 grid gap-4">
+            <ReviewBlock title="Trade tags" content={trade.tags.length > 0 ? trade.tags.join(', ') : 'No trade tags recorded.'} />
             <ReviewBlock title="Trade notes" content={trade.trade_notes ?? 'No trade notes recorded.'} />
+            <ReviewBlock title="Mistake tags" content={trade.mistake_tags.length > 0 ? trade.mistake_tags.join(', ') : 'No mistake tags recorded.'} />
             <ReviewBlock title="Mistake notes" content={trade.mistake_notes ?? 'No mistake notes recorded.'} />
+            <ReviewBlock title="Screenshot" content={trade.screenshot_url ?? 'No screenshot URL recorded.'} />
           </div>
         </div>
 

@@ -1,10 +1,13 @@
 import { AppRouter } from './app/router'
 import { AuthProvider } from './hooks/useAuth'
+import { TradeWorkspaceProvider } from './hooks/useTradeWorkspace'
 
 function App() {
   return (
     <AuthProvider>
-      <AppRouter />
+      <TradeWorkspaceProvider>
+        <AppRouter />
+      </TradeWorkspaceProvider>
     </AuthProvider>
   )
 }

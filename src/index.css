@@ -101,6 +101,38 @@
     @apply w-full rounded-2xl border border-border bg-black/10 px-4 py-3 text-sm text-text outline-none transition placeholder:text-text-muted/70 focus:border-accent focus:ring-2 focus:ring-accent/20;
   }
 
+  .form-section {
+    @apply rounded-3xl border border-border bg-black/10 p-5 md:p-6;
+  }
+
+  .field-label {
+    @apply mb-2 block text-sm font-medium text-text;
+  }
+
+  .field-help {
+    @apply mt-2 text-xs leading-5 text-text-muted;
+  }
+
+  .checkbox-card {
+    @apply flex min-h-20 cursor-pointer items-start gap-3 rounded-2xl border border-border bg-black/10 p-4 text-sm transition hover:border-border-strong hover:bg-white/5;
+  }
+
+  .checkbox-indicator {
+    @apply mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-border bg-black/20 text-[11px] text-transparent transition;
+  }
+
+  .segment-control {
+    @apply grid grid-cols-2 gap-2 rounded-2xl border border-border bg-black/10 p-1;
+  }
+
+  .segment-option {
+    @apply rounded-xl px-4 py-3 text-sm font-medium text-text-muted transition hover:bg-white/5 hover:text-text;
+  }
+
+  .segment-option-active {
+    @apply bg-accent text-black shadow-[0_10px_24px_rgba(68,212,160,0.18)];
+  }
+
   .pill {
     @apply inline-flex items-center rounded-full border border-border bg-black/10 px-3 py-1 text-xs font-medium tracking-[0.12em] uppercase text-text-muted;
   }

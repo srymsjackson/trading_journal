@@ -5,10 +5,12 @@ Pulse Journal is a private trading performance dashboard built for one trader wh
 The product is intentionally narrow:
 
 - log trades quickly
+- edit and delete trades safely
 - review execution quality
 - expose repeat mistakes
 - identify profitable setups and conditions
 - measure whether performance is improving or just variance
+- ask a compact AI companion to explain patterns from the current filtered journal scope
 
 ## Stack
 
@@ -35,7 +37,15 @@ copy .env.example .env
 
 3. Apply the SQL in [supabase/schema.sql](./supabase/schema.sql) inside your Supabase SQL editor.
 
-4. Start the app:
+4. Optional: deploy the AI companion backend:
+
+```bash
+supabase secrets set OPENAI_API_KEY=your-key
+supabase secrets set OPENAI_MODEL=gpt-4.1-mini
+supabase functions deploy journal-ai
+```
+
+5. Start the app:
 
 ```bash
 npm run dev
@@ -61,5 +71,8 @@ npm run dev
 - Dashboard with key performance metrics and charts
 - Trade history with filters and sort
 - Detailed trade review page
+- Trade editing and deletion flow
 - Mistake analysis with grouped loss patterns
+- Shared filtering across dashboard, tables, and analysis pages
 - Rule-based insights driven by actual trade data
+- Optional AI companion grounded in filtered journal metrics and trade rows

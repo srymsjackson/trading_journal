@@ -25,8 +25,8 @@ export function AppLayout() {
 
   return (
     <div className="min-h-screen px-4 py-4 sm:px-6 lg:px-8">
-      <div className="mx-auto flex min-h-[calc(100vh-2rem)] max-w-7xl gap-4 lg:gap-6">
-        <aside className="hidden w-72 shrink-0 panel-strong p-5 lg:flex lg:flex-col">
+      <div className="mx-auto flex min-h-[calc(100vh-2rem)] max-w-[108rem] gap-4 lg:gap-6 2xl:gap-8">
+        <aside className="hidden w-72 shrink-0 panel-strong p-5 xl:flex xl:flex-col 2xl:w-80">
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-accent">Pulse Journal</p>
             <h1 className="mt-3 text-2xl font-semibold text-text">Trading performance system</h1>
@@ -56,7 +56,7 @@ export function AppLayout() {
           </div>
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-4 md:gap-5">
           <header className="panel px-5 py-4 sm:px-6">
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div>
@@ -66,7 +66,7 @@ export function AppLayout() {
                 </h2>
               </div>
 
-              <div className="flex flex-wrap gap-2 lg:hidden">
+              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 xl:hidden">
                 {navigation.map((item) => (
                   <NavLink key={item.to} to={item.to} className={({ isActive }) => navClassName(isActive)}>
                     {item.label}

@@ -41,6 +41,18 @@ export function SettingsPage() {
             Add these values to a local .env file in the project root. Then run the SQL schema and policies from the Supabase folder before entering trades.
           </p>
         </div>
+
+        <div className="panel p-6 xl:col-span-2">
+          <p className="text-xs uppercase tracking-[0.22em] text-accent">AI companion backend</p>
+          <div className="mt-5 rounded-2xl border border-border bg-black/20 p-4 font-mono text-sm text-text-muted">
+            <p>supabase secrets set OPENAI_API_KEY=your-key</p>
+            <p className="mt-2">supabase secrets set OPENAI_MODEL=gpt-4.1-mini</p>
+            <p className="mt-2">supabase functions deploy journal-ai</p>
+          </div>
+          <p className="mt-5 text-sm leading-6 text-text-muted">
+            The AI companion runs through the journal-ai Edge Function. The browser sends the question and current filter scope, then the function authenticates the user, computes deterministic metrics, and only then calls the model.
+          </p>
+        </div>
       </section>
     </div>
   )

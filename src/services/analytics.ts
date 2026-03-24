@@ -1,33 +1,38 @@
 import { defaultTradeFilters } from '../constants/trading'
+import {
+  buildPreviewTrade,
+  deriveTradeFields,
+  round,
+  safeNumber,
+  sanitizeTradeInput,
+} from '../lib/tradeCalculations'
 import type {
   DashboardSummary,
+  FilterScopeSummary,
   GroupPerformance,
   InsightCardData,
   MistakeSummary,
-  SeriesDatum,
+  PeriodPerformance,
   TradeFilters,
-  TradeInput,
   TradeRecord,
-  TradeResult,
   TradeSide,
   TradeSort,
+  TradeResult,
 } from '../types/trade'
 
-function safeNumber(value: number | null | undefined) {
-  if (typeof value !== 'number' || Number.isNaN(value)) {
-    return 0
-  }
-
-  return value
-}
-
-function round(value: number, digits = 2) {
-  const factor = 10 ** digits
-  return Math.round(value * factor) / factor
-}
+const weekdayOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const timeOfDayOrder = ['Morning', 'Midday', 'Afternoon', 'Overnight', 'Unspecified']
+const followedPlanOrder = ['Followed plan', 'Broke plan']
+const sideOrder = ['long', 'short']
+const confidenceOrder = Array.from({ length: 10 }, (_, index) => String(index + 1))
 
 function toDate(value: string) {
   return new Date(`${value}T00:00:00`)
+}
+
+function toExecutionDate(trade: Pick<TradeRecord, 'trade_date' | 'trade_time'>) {
+  const time = trade.trade_time ? `${trade.trade_time}:00` : '12:00:00'
+  return new Date(`${trade.trade_date}T${time}`)
 }
 
 function startOfWeek(date: Date) {
@@ -43,76 +48,158 @@ function startOfMonth(date: Date) {
   return new Date(date.getFullYear(), date.getMonth(), 1)
 }
 
+function endOfMonth(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth() + 1, 0)
+}
+
+function minusDays(date: Date, days: number) {
+  const copy = new Date(date)
+  copy.setDate(copy.getDate() - days)
+  return copy
+}
+
+function toDateKey(date: Date) {
+  return date.toISOString().slice(0, 10)
+}
+
 function formatDayOfWeek(value: string) {
   return new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(toDate(value))
 }
 
-function getResultFromNetPnl(netPnl: number): TradeResult {
-  if (netPnl > 0) {
-    return 'win'
+function formatTimeOfDay(value: string | null) {
+  if (!value) {
+    return 'Unspecified'
   }
-  if (netPnl < 0) {
-    return 'loss'
+
+  const [hoursText = '0', minutesText = '0'] = value.split(':')
+  const totalMinutes = Number(hoursText) * 60 + Number(minutesText)
+
+  if (totalMinutes < 11 * 60) {
+    return 'Morning'
   }
-  return 'breakeven'
+
+  if (totalMinutes < 14 * 60) {
+    return 'Midday'
+  }
+
+  if (totalMinutes < 17 * 60) {
+    return 'Afternoon'
+  }
+
+  return 'Overnight'
 }
 
-function getRiskRewardRatio(input: TradeInput) {
-  if (input.stop_loss === null || input.take_profit === null) {
-    return null
+function compareGroupOrder(left: GroupPerformance, right: GroupPerformance, order?: string[]) {
+  if (order) {
+    const leftIndex = order.indexOf(left.name)
+    const rightIndex = order.indexOf(right.name)
+
+    if (leftIndex !== -1 || rightIndex !== -1) {
+      if (leftIndex === -1) {
+        return 1
+      }
+      if (rightIndex === -1) {
+        return -1
+      }
+      return leftIndex - rightIndex
+    }
   }
 
-  const riskPerUnit =
-    input.side === 'long'
-      ? input.entry_price - input.stop_loss
-      : input.stop_loss - input.entry_price
-  const rewardPerUnit =
-    input.side === 'long'
-      ? input.take_profit - input.entry_price
-      : input.entry_price - input.take_profit
-
-  if (riskPerUnit <= 0 || rewardPerUnit <= 0) {
-    return null
+  if (right.netPnl !== left.netPnl) {
+    return right.netPnl - left.netPnl
   }
 
-  return round(rewardPerUnit / riskPerUnit, 2)
+  return left.name.localeCompare(right.name)
 }
 
-function getGrossPnl(input: TradeInput) {
-  const priceDifference =
-    input.side === 'long'
-      ? input.exit_price - input.entry_price
-      : input.entry_price - input.exit_price
+function compareTradeRecency(left: TradeRecord, right: TradeRecord) {
+  const dateDifference =
+    toExecutionDate(right).getTime() - toExecutionDate(left).getTime()
 
-  return round(priceDifference * input.quantity, 2)
+  if (dateDifference !== 0) {
+    return dateDifference
+  }
+
+  return right.created_at.localeCompare(left.created_at)
+}
+
+function createEmptyGroup(name: string): GroupPerformance {
+  return {
+    name,
+    trades: 0,
+    netPnl: 0,
+    grossPnl: 0,
+    fees: 0,
+    averagePnl: 0,
+    averageWinner: 0,
+    averageLoser: 0,
+    largestWinner: 0,
+    largestLoser: 0,
+    winRate: 0,
+    lossRate: 0,
+    mistakeRate: 0,
+    expectancy: 0,
+    profitFactor: null,
+    averageRiskReward: null,
+    averageRMultiple: null,
+  }
 }
 
 function buildPerformance(name: string, trades: TradeRecord[]): GroupPerformance {
-  const totalNetPnl = trades.reduce((sum, trade) => sum + trade.net_pnl, 0)
-  const wins = trades.filter((trade) => trade.result === 'win').length
+  if (trades.length === 0) {
+    return createEmptyGroup(name)
+  }
+
+  const winners = trades.filter((trade) => trade.result === 'win')
+  const losers = trades.filter((trade) => trade.result === 'loss')
   const riskRewardValues = trades
     .map((trade) => trade.risk_reward_ratio)
     .filter((value): value is number => value !== null)
+  const rMultipleValues = trades
+    .map((trade) => trade.r_multiple)
+    .filter((value): value is number => value !== null)
+  const totalNetPnl = trades.reduce((sum, trade) => sum + trade.net_pnl, 0)
+  const totalGrossPnl = trades.reduce((sum, trade) => sum + trade.gross_pnl, 0)
+  const totalFees = trades.reduce((sum, trade) => sum + trade.fees, 0)
+  const grossProfit = winners.reduce((sum, trade) => sum + trade.net_pnl, 0)
+  const grossLoss = Math.abs(losers.reduce((sum, trade) => sum + trade.net_pnl, 0))
 
   return {
     name,
     trades: trades.length,
     netPnl: round(totalNetPnl),
-    averagePnl: trades.length === 0 ? 0 : round(totalNetPnl / trades.length),
-    winRate: trades.length === 0 ? 0 : round((wins / trades.length) * 100, 1),
-    mistakeRate:
-      trades.length === 0
+    grossPnl: round(totalGrossPnl),
+    fees: round(totalFees),
+    averagePnl: round(totalNetPnl / trades.length),
+    averageWinner:
+      winners.length === 0
         ? 0
-        : round(
-            (trades.filter((trade) => trade.mistake_flag).length / trades.length) * 100,
-            1,
-          ),
-    expectancy: trades.length === 0 ? 0 : round(totalNetPnl / trades.length),
+        : round(winners.reduce((sum, trade) => sum + trade.net_pnl, 0) / winners.length),
+    averageLoser:
+      losers.length === 0
+        ? 0
+        : round(losers.reduce((sum, trade) => sum + trade.net_pnl, 0) / losers.length),
+    largestWinner:
+      winners.length === 0 ? 0 : round(Math.max(...winners.map((trade) => trade.net_pnl))),
+    largestLoser:
+      losers.length === 0 ? 0 : round(Math.min(...losers.map((trade) => trade.net_pnl))),
+    winRate: round((winners.length / trades.length) * 100, 1),
+    lossRate: round((losers.length / trades.length) * 100, 1),
+    mistakeRate: round((trades.filter((trade) => trade.mistake_flag).length / trades.length) * 100, 1),
+    expectancy: round(totalNetPnl / trades.length),
+    profitFactor: grossLoss === 0 ? null : round(grossProfit / grossLoss, 2),
     averageRiskReward:
       riskRewardValues.length === 0
         ? null
         : round(
             riskRewardValues.reduce((sum, value) => sum + value, 0) / riskRewardValues.length,
+            2,
+          ),
+    averageRMultiple:
+      rMultipleValues.length === 0
+        ? null
+        : round(
+            rMultipleValues.reduce((sum, value) => sum + value, 0) / rMultipleValues.length,
             2,
           ),
   }
@@ -122,6 +209,7 @@ function groupTrades(
   trades: TradeRecord[],
   selector: (trade: TradeRecord) => string,
   minimumTrades = 1,
+  order?: string[],
 ) {
   const groups = new Map<string, TradeRecord[]>()
 
@@ -133,12 +221,38 @@ function groupTrades(
   }
 
   return Array.from(groups.entries())
-    .map(([name, groupTrades]) => buildPerformance(name, groupTrades))
+    .map(([name, groupRows]) => buildPerformance(name, groupRows))
     .filter((group) => group.trades >= minimumTrades)
-    .sort((left, right) => right.netPnl - left.netPnl)
+    .sort((left, right) => compareGroupOrder(left, right, order))
 }
 
-function buildSeriesFromMap(seriesMap: Map<string, number>): SeriesDatum[] {
+function groupTradesMany(
+  trades: TradeRecord[],
+  selector: (trade: TradeRecord) => string[],
+  minimumTrades = 1,
+  order?: string[],
+) {
+  const groups = new Map<string, TradeRecord[]>()
+
+  for (const trade of trades) {
+    const keys = selector(trade)
+      .map((key) => key.trim())
+      .filter(Boolean)
+
+    for (const key of keys.length > 0 ? keys : ['Unspecified']) {
+      const current = groups.get(key) ?? []
+      current.push(trade)
+      groups.set(key, current)
+    }
+  }
+
+  return Array.from(groups.entries())
+    .map(([name, groupRows]) => buildPerformance(name, groupRows))
+    .filter((group) => group.trades >= minimumTrades)
+    .sort((left, right) => compareGroupOrder(left, right, order))
+}
+
+function buildSeriesFromMap(seriesMap: Map<string, number>) {
   return Array.from(seriesMap.entries()).map(([label, value]) => ({
     label,
     value: round(value),
@@ -149,60 +263,189 @@ function topSeries(groups: GroupPerformance[], limit = 6) {
   return groups.slice(0, limit).map((group) => ({ label: group.name, value: group.netPnl }))
 }
 
-function currentStreaks(trades: TradeRecord[]) {
-  const orderedTrades = [...trades].sort((left, right) => right.trade_date.localeCompare(left.trade_date))
-  let currentWinStreak = 0
-  let currentLossStreak = 0
+function buildStreakSummary(trades: TradeRecord[]) {
+  const orderedTrades = [...trades].sort(compareTradeRecency)
+
+  if (orderedTrades.length === 0) {
+    return {
+      currentStreak: { label: 'None', count: 0 },
+      bestStreak: { label: 'Wins', count: 0 },
+      worstStreak: { label: 'Losses', count: 0 },
+    }
+  }
+
+  const currentResult = orderedTrades[0].result
+  let currentCount = 0
 
   for (const trade of orderedTrades) {
-    if (trade.result === 'win' && currentLossStreak === 0) {
-      currentWinStreak += 1
+    if (trade.result === currentResult) {
+      currentCount += 1
       continue
     }
-
-    if (trade.result === 'loss' && currentWinStreak === 0) {
-      currentLossStreak += 1
-      continue
-    }
-
     break
   }
 
-  return { currentWinStreak, currentLossStreak }
-}
+  let bestWinStreak = 0
+  let worstLossStreak = 0
+  let winStreak = 0
+  let lossStreak = 0
 
-export function deriveTradeFields(input: TradeInput) {
-  const grossPnl = getGrossPnl(input)
-  const netPnl = round(grossPnl - input.fees)
-  const result = getResultFromNetPnl(netPnl)
-  const riskRewardRatio = getRiskRewardRatio(input)
+  for (const trade of [...orderedTrades].reverse()) {
+    if (trade.result === 'win') {
+      winStreak += 1
+      lossStreak = 0
+      bestWinStreak = Math.max(bestWinStreak, winStreak)
+      continue
+    }
+
+    if (trade.result === 'loss') {
+      lossStreak += 1
+      winStreak = 0
+      worstLossStreak = Math.max(worstLossStreak, lossStreak)
+      continue
+    }
+
+    winStreak = 0
+    lossStreak = 0
+  }
+
+  const currentLabel =
+    currentResult === 'win' ? 'Wins' : currentResult === 'loss' ? 'Losses' : 'Breakeven'
 
   return {
-    gross_pnl: grossPnl,
-    net_pnl: netPnl,
-    result,
-    risk_reward_ratio: riskRewardRatio,
+    currentStreak: { label: currentLabel, count: currentCount },
+    bestStreak: { label: 'Wins', count: bestWinStreak },
+    worstStreak: { label: 'Losses', count: worstLossStreak },
   }
 }
 
-export function sanitizeTradeInput(input: TradeInput): TradeInput {
+function getResolvedDateRange(filters: TradeFilters) {
+  const today = new Date()
+  const preset = filters.datePreset
+
+  if (preset === '7d') {
+    return {
+      startDate: toDateKey(minusDays(today, 6)),
+      endDate: toDateKey(today),
+    }
+  }
+
+  if (preset === '30d') {
+    return {
+      startDate: toDateKey(minusDays(today, 29)),
+      endDate: toDateKey(today),
+    }
+  }
+
+  if (preset === 'thisMonth') {
+    return {
+      startDate: toDateKey(startOfMonth(today)),
+      endDate: toDateKey(today),
+    }
+  }
+
+  if (preset === 'previousMonth') {
+    const thisMonthStart = startOfMonth(today)
+    const previousMonthEnd = new Date(thisMonthStart)
+    previousMonthEnd.setDate(0)
+    const previousMonthStart = startOfMonth(previousMonthEnd)
+
+    return {
+      startDate: toDateKey(previousMonthStart),
+      endDate: toDateKey(endOfMonth(previousMonthStart)),
+    }
+  }
+
   return {
-    ...input,
-    symbol: input.symbol.trim().toUpperCase(),
-    timeframe: input.timeframe.trim(),
-    setup_type: input.setup_type.trim(),
-    mistake_type: input.mistake_type?.trim() || null,
-    trade_notes: input.trade_notes?.trim() || null,
-    mistake_notes: input.mistake_notes?.trim() || null,
-    account_label: input.account_label?.trim() || null,
-    market_condition: input.market_condition?.trim() || null,
-    tags: input.tags.filter(Boolean),
-    screenshot_urls: input.screenshot_urls.filter(Boolean),
+    startDate: filters.startDate,
+    endDate: filters.endDate,
+  }
+}
+
+function dateRangeLabel(filters: TradeFilters) {
+  if (filters.datePreset === '7d') {
+    return 'Last 7 days'
+  }
+
+  if (filters.datePreset === '30d') {
+    return 'Last 30 days'
+  }
+
+  if (filters.datePreset === 'thisMonth') {
+    return 'This month'
+  }
+
+  if (filters.datePreset === 'previousMonth') {
+    return 'Previous month'
+  }
+
+  const resolved = getResolvedDateRange(filters)
+
+  if (resolved.startDate && resolved.endDate) {
+    return `${resolved.startDate} to ${resolved.endDate}`
+  }
+
+  if (resolved.startDate) {
+    return `Since ${resolved.startDate}`
+  }
+
+  if (resolved.endDate) {
+    return `Up to ${resolved.endDate}`
+  }
+
+  return 'All time'
+}
+
+export function describeTradeFilters(filters: TradeFilters = defaultTradeFilters): FilterScopeSummary {
+  const labels: string[] = []
+
+  if (filters.search) {
+    labels.push(`Search: ${filters.search}`)
+  }
+  if (filters.symbol) {
+    labels.push(`Symbol: ${filters.symbol.toUpperCase()}`)
+  }
+  if (filters.setupType) {
+    labels.push(`Setup: ${filters.setupType}`)
+  }
+  if (filters.timeframe) {
+    labels.push(`Timeframe: ${filters.timeframe}`)
+  }
+  if (filters.side !== 'all') {
+    labels.push(`Side: ${filters.side}`)
+  }
+  if (filters.result !== 'all') {
+    labels.push(`Result: ${filters.result}`)
+  }
+  if (filters.mistakeMode !== 'all') {
+    labels.push(filters.mistakeMode === 'mistake' ? 'Mistakes only' : 'Clean trades only')
+  }
+  if (filters.followedPlan !== 'all') {
+    labels.push(filters.followedPlan === 'followed' ? 'Followed plan' : 'Broke plan')
+  }
+  if (filters.marketCondition) {
+    labels.push(`Market: ${filters.marketCondition}`)
+  }
+  if (filters.tag) {
+    labels.push(`Tag: ${filters.tag}`)
+  }
+  if (filters.mistakeTag) {
+    labels.push(`Mistake tag: ${filters.mistakeTag}`)
+  }
+
+  const label = dateRangeLabel(filters)
+  const description = labels.length > 0 ? `${label} • ${labels.join(' • ')}` : label
+
+  return {
+    label,
+    description,
+    filters: labels,
   }
 }
 
 export function filterTrades(trades: TradeRecord[], filters: TradeFilters = defaultTradeFilters) {
   const normalizedSearch = filters.search.trim().toLowerCase()
+  const resolvedDateRange = getResolvedDateRange(filters)
 
   return trades.filter((trade) => {
     if (normalizedSearch) {
@@ -210,8 +453,11 @@ export function filterTrades(trades: TradeRecord[], filters: TradeFilters = defa
         trade.symbol,
         trade.setup_type,
         trade.timeframe,
+        trade.market_condition ?? '',
         trade.trade_notes ?? '',
         trade.mistake_notes ?? '',
+        trade.tags.join(' '),
+        trade.mistake_tags.join(' '),
       ]
         .join(' ')
         .toLowerCase()
@@ -249,11 +495,31 @@ export function filterTrades(trades: TradeRecord[], filters: TradeFilters = defa
       return false
     }
 
-    if (filters.startDate && trade.trade_date < filters.startDate) {
+    if (filters.followedPlan === 'followed' && !trade.followed_plan) {
       return false
     }
 
-    if (filters.endDate && trade.trade_date > filters.endDate) {
+    if (filters.followedPlan === 'broken' && trade.followed_plan) {
+      return false
+    }
+
+    if (filters.marketCondition && (trade.market_condition ?? '') !== filters.marketCondition) {
+      return false
+    }
+
+    if (filters.tag && !trade.tags.includes(filters.tag)) {
+      return false
+    }
+
+    if (filters.mistakeTag && !trade.mistake_tags.includes(filters.mistakeTag)) {
+      return false
+    }
+
+    if (resolvedDateRange.startDate && trade.trade_date < resolvedDateRange.startDate) {
+      return false
+    }
+
+    if (resolvedDateRange.endDate && trade.trade_date > resolvedDateRange.endDate) {
       return false
     }
 
@@ -272,26 +538,82 @@ export function sortTrades(trades: TradeRecord[], sort: TradeSort) {
       return (leftValue - rightValue) * direction
     }
 
-    return String(leftValue).localeCompare(String(rightValue)) * direction
+    return String(leftValue ?? '').localeCompare(String(rightValue ?? '')) * direction
   })
   return sorted
 }
 
+function buildPeriodPerformance(label: string, trades: TradeRecord[]): PeriodPerformance {
+  const performance = buildPerformance(label, trades)
+
+  return {
+    label,
+    tradeCount: trades.length,
+    netPnl: performance.netPnl,
+    grossPnl: performance.grossPnl,
+    fees: performance.fees,
+    winRate: performance.winRate,
+    averagePnl: performance.averagePnl,
+  }
+}
+
 export function buildDashboardSummary(trades: TradeRecord[]): DashboardSummary {
   const today = new Date()
-  const todayKey = today.toISOString().slice(0, 10)
+  const todayKey = toDateKey(today)
   const weekStart = startOfWeek(today)
   const monthStart = startOfMonth(today)
+  const previousMonthEnd = new Date(monthStart)
+  previousMonthEnd.setDate(0)
+  const previousMonthStart = startOfMonth(previousMonthEnd)
+
+  const overall = buildPerformance('All trades', trades)
   const winners = trades.filter((trade) => trade.result === 'win')
   const losers = trades.filter((trade) => trade.result === 'loss')
   const rrTrades = trades.filter((trade) => trade.risk_reward_ratio !== null)
-  const setupPerformance = groupTrades(trades, (trade) => trade.setup_type, 1)
-  const timeframePerformance = groupTrades(trades, (trade) => trade.timeframe, 1)
-  const sidePerformance = groupTrades(trades, (trade) => trade.side, 1)
-  const confidencePerformance = groupTrades(trades, (trade) => String(trade.confidence_rating), 1)
-  const dayPerformance = groupTrades(trades, (trade) => formatDayOfWeek(trade.trade_date), 1)
+  const rMultipleTrades = trades.filter((trade) => trade.r_multiple !== null)
+  const setupPerformance = groupTrades(trades, (trade) => trade.setup_type)
+  const symbolPerformance = groupTrades(trades, (trade) => trade.symbol)
+  const timeframePerformance = groupTrades(trades, (trade) => trade.timeframe)
+  const sidePerformance = groupTrades(trades, (trade) => trade.side, 1, sideOrder)
+  const confidencePerformance = groupTrades(
+    trades,
+    (trade) => String(trade.confidence_rating),
+    1,
+    confidenceOrder,
+  )
+  const dayPerformance = groupTrades(
+    trades,
+    (trade) => formatDayOfWeek(trade.trade_date),
+    1,
+    weekdayOrder,
+  )
+  const timeOfDayPerformance = groupTrades(
+    trades,
+    (trade) => formatTimeOfDay(trade.trade_time),
+    1,
+    timeOfDayOrder,
+  )
+  const marketConditionPerformance = groupTrades(
+    trades,
+    (trade) => trade.market_condition ?? 'Unspecified',
+  )
+  const followedPlanPerformance = groupTrades(
+    trades,
+    (trade) => (trade.followed_plan ? 'Followed plan' : 'Broke plan'),
+    1,
+    followedPlanOrder,
+  )
+  const mistakeTagPerformance = groupTradesMany(
+    trades.filter((trade) => trade.mistake_flag),
+    (trade) =>
+      trade.mistake_tags.length > 0
+        ? trade.mistake_tags
+        : [trade.mistake_type ?? 'Unspecified mistake'],
+  )
 
-  const totalPnl = trades.reduce((sum, trade) => sum + trade.net_pnl, 0)
+  const totalNetPnl = trades.reduce((sum, trade) => sum + trade.net_pnl, 0)
+  const totalGrossPnl = trades.reduce((sum, trade) => sum + trade.gross_pnl, 0)
+  const totalFees = trades.reduce((sum, trade) => sum + trade.fees, 0)
   const dailyPnl = trades
     .filter((trade) => trade.trade_date === todayKey)
     .reduce((sum, trade) => sum + trade.net_pnl, 0)
@@ -302,36 +624,45 @@ export function buildDashboardSummary(trades: TradeRecord[]): DashboardSummary {
     .filter((trade) => toDate(trade.trade_date) >= monthStart)
     .reduce((sum, trade) => sum + trade.net_pnl, 0)
 
+  const orderedTrades = [...trades].sort((left, right) => toExecutionDate(left).getTime() - toExecutionDate(right).getTime())
+  const descendingTrades = [...trades].sort(compareTradeRecency)
   const equityCurveMap = new Map<string, number>()
   const pnlByDayMap = new Map<string, number>()
-  const orderedTrades = [...trades].sort((left, right) => left.trade_date.localeCompare(right.trade_date))
   let runningEquity = 0
+  let peakEquity = 0
+  let maxDrawdown = 0
 
   for (const trade of orderedTrades) {
     runningEquity += trade.net_pnl
-    equityCurveMap.set(trade.trade_date, runningEquity)
+    const label = trade.trade_time ? `${trade.trade_date} ${trade.trade_time}` : trade.trade_date
+    equityCurveMap.set(label, runningEquity)
     pnlByDayMap.set(trade.trade_date, safeNumber(pnlByDayMap.get(trade.trade_date)) + trade.net_pnl)
+    peakEquity = Math.max(peakEquity, runningEquity)
+    maxDrawdown = Math.max(maxDrawdown, peakEquity - runningEquity)
   }
 
+  const pnlByDay = buildSeriesFromMap(pnlByDayMap)
+  const bestDay = pnlByDay.length === 0 ? null : [...pnlByDay].sort((left, right) => right.value - left.value)[0]
+  const worstDay = pnlByDay.length === 0 ? null : [...pnlByDay].sort((left, right) => left.value - right.value)[0]
   const mistakeTrades = trades.filter((trade) => trade.mistake_flag)
   const cleanTrades = trades.filter((trade) => !trade.mistake_flag)
-  const { currentWinStreak, currentLossStreak } = currentStreaks(trades)
+  const streaks = buildStreakSummary(trades)
 
   return {
-    totalPnl: round(totalPnl),
+    totalNetPnl: round(totalNetPnl),
+    totalGrossPnl: round(totalGrossPnl),
+    totalFees: round(totalFees),
     dailyPnl: round(dailyPnl),
     weeklyPnl: round(weeklyPnl),
     monthlyPnl: round(monthlyPnl),
     totalTrades: trades.length,
-    winRate: trades.length === 0 ? 0 : round((winners.length / trades.length) * 100, 1),
-    averageWinner:
-      winners.length === 0
-        ? 0
-        : round(winners.reduce((sum, trade) => sum + trade.net_pnl, 0) / winners.length),
-    averageLoser:
-      losers.length === 0
-        ? 0
-        : round(losers.reduce((sum, trade) => sum + trade.net_pnl, 0) / losers.length),
+    winRate: overall.winRate,
+    lossRate: overall.lossRate,
+    averageWinner: overall.averageWinner,
+    averageLoser: overall.averageLoser,
+    largestWinner: overall.largestWinner,
+    largestLoser: overall.largestLoser,
+    profitFactor: overall.profitFactor,
     averageRiskReward:
       rrTrades.length === 0
         ? null
@@ -340,23 +671,51 @@ export function buildDashboardSummary(trades: TradeRecord[]): DashboardSummary {
               rrTrades.length,
             2,
           ),
-    expectancyPerTrade: trades.length === 0 ? 0 : round(totalPnl / trades.length),
-    mistakeRate:
-      trades.length === 0 ? 0 : round((mistakeTrades.length / trades.length) * 100, 1),
-    currentWinStreak,
-    currentLossStreak,
+    averageRMultiple:
+      rMultipleTrades.length === 0
+        ? null
+        : round(
+            rMultipleTrades.reduce((sum, trade) => sum + safeNumber(trade.r_multiple), 0) /
+              rMultipleTrades.length,
+            2,
+          ),
+    expectancy: overall.expectancy,
+    averagePnlPerTrade: overall.averagePnl,
+    mistakeRate: overall.mistakeRate,
+    currentStreak: streaks.currentStreak,
+    bestStreak: streaks.bestStreak,
+    worstStreak: streaks.worstStreak,
+    bestDay,
+    worstDay,
+    maxDrawdown: round(maxDrawdown),
     bestSetup: setupPerformance[0] ?? null,
-    worstSetup: setupPerformance.at(-1) ?? null,
+    worstSetup:
+      setupPerformance.length === 0 ? null : [...setupPerformance].sort((left, right) => left.netPnl - right.netPnl)[0],
+    bestSymbol: symbolPerformance[0] ?? null,
+    worstSymbol:
+      symbolPerformance.length === 0
+        ? null
+        : [...symbolPerformance].sort((left, right) => left.netPnl - right.netPnl)[0],
     bestTimeframe: timeframePerformance[0] ?? null,
-    worstTimeframe: timeframePerformance.at(-1) ?? null,
+    worstTimeframe:
+      timeframePerformance.length === 0
+        ? null
+        : [...timeframePerformance].sort((left, right) => left.netPnl - right.netPnl)[0],
     longShortPerformance: sidePerformance,
     confidencePerformance,
     performanceBySetup: setupPerformance,
+    performanceBySymbol: symbolPerformance,
     performanceByTimeframe: timeframePerformance,
     performanceByDay: dayPerformance,
+    performanceByTimeOfDay: timeOfDayPerformance,
+    performanceByMarketCondition: marketConditionPerformance,
+    performanceByFollowedPlan: followedPlanPerformance,
+    performanceByMistakeTag: mistakeTagPerformance,
     equityCurve: buildSeriesFromMap(equityCurveMap),
-    pnlByDay: buildSeriesFromMap(pnlByDayMap),
+    pnlByDay,
     pnlBySetup: topSeries(setupPerformance),
+    pnlBySymbol: topSeries(symbolPerformance),
+    pnlByTimeOfDay: timeOfDayPerformance.map((group) => ({ label: group.name, value: group.netPnl })),
     winRateBySetup: setupPerformance.slice(0, 6).map((group) => ({
       label: group.name,
       value: group.winRate,
@@ -375,15 +734,48 @@ export function buildDashboardSummary(trades: TradeRecord[]): DashboardSummary {
       label: group.name,
       value: group.averagePnl,
     })),
+    winLossDistribution: [
+      { label: 'Wins', value: winners.length },
+      { label: 'Losses', value: losers.length },
+      {
+        label: 'Breakeven',
+        value: trades.filter((trade) => trade.result === 'breakeven').length,
+      },
+    ],
+    recentPeriods: [
+      buildPeriodPerformance(
+        'Last 7 days',
+        trades.filter((trade) => trade.trade_date >= toDateKey(minusDays(today, 6))),
+      ),
+      buildPeriodPerformance(
+        'Last 30 days',
+        trades.filter((trade) => trade.trade_date >= toDateKey(minusDays(today, 29))),
+      ),
+      buildPeriodPerformance(
+        'This month',
+        trades.filter((trade) => toDate(trade.trade_date) >= monthStart),
+      ),
+      buildPeriodPerformance(
+        'Previous month',
+        trades.filter(
+          (trade) =>
+            toDate(trade.trade_date) >= previousMonthStart &&
+            toDate(trade.trade_date) <= endOfMonth(previousMonthStart),
+        ),
+      ),
+    ],
+    recentTrades: descendingTrades.slice(0, 12),
   }
 }
 
 export function buildMistakeSummary(trades: TradeRecord[]): MistakeSummary {
   const mistakeTrades = trades.filter((trade) => trade.mistake_flag)
-  const groups = groupTrades(
+  const groups = groupTradesMany(
     mistakeTrades,
-    (trade) => trade.mistake_type ?? 'Unspecified mistake',
-    1,
+    (trade) =>
+      trade.mistake_tags.length > 0
+        ? trade.mistake_tags
+        : [trade.mistake_type ?? 'Unspecified mistake'],
   )
 
   return {
@@ -407,27 +799,26 @@ export function buildInsights(trades: TradeRecord[]): InsightCardData[] {
   const summary = buildDashboardSummary(trades)
   const lowConfidence = trades.filter((trade) => trade.confidence_rating < 6)
   const highConfidence = trades.filter((trade) => trade.confidence_rating >= 6)
-  const lowRiskReward = trades.filter(
-    (trade) => trade.risk_reward_ratio !== null && trade.risk_reward_ratio < 1,
-  )
   const mistakeSummary = buildMistakeSummary(trades)
+  const followedPlanPerformance = summary.performanceByFollowedPlan
+  const timeOfDayPerformance = summary.performanceByTimeOfDay
 
-  if (summary.bestSetup) {
+  if (summary.bestSetup && summary.bestSetup.netPnl > 0) {
     insights.push({
       id: 'best-setup',
-      title: 'Keep leaning on your proven setup',
-      finding: `${summary.bestSetup.name} is your best-performing setup by net PnL.`,
+      title: 'Best setup is carrying real edge',
+      finding: `${summary.bestSetup.name} is your strongest setup in this scope by net PnL.`,
       evidence: `${summary.bestSetup.trades} trades, ${summary.bestSetup.winRate}% win rate, ${summary.bestSetup.netPnl.toFixed(2)} net PnL.`,
       tone: 'positive',
     })
   }
 
-  if (summary.worstTimeframe && summary.worstTimeframe.netPnl < 0) {
+  if (summary.worstSymbol && summary.worstSymbol.netPnl < 0) {
     insights.push({
-      id: 'worst-timeframe',
-      title: 'A timeframe is dragging performance down',
-      finding: `${summary.worstTimeframe.name} is your weakest timeframe right now.`,
-      evidence: `${summary.worstTimeframe.trades} trades for ${summary.worstTimeframe.netPnl.toFixed(2)} net PnL.`,
+      id: 'weak-symbol',
+      title: 'One symbol is dragging results down',
+      finding: `${summary.worstSymbol.name} is the weakest symbol in the current scope.`,
+      evidence: `${summary.worstSymbol.trades} trades for ${summary.worstSymbol.netPnl.toFixed(2)} net PnL.`,
       tone: 'negative',
     })
   }
@@ -436,13 +827,34 @@ export function buildInsights(trades: TradeRecord[]): InsightCardData[] {
     const lowConfidencePnl = lowConfidence.reduce((sum, trade) => sum + trade.net_pnl, 0)
     const highConfidencePnl = highConfidence.reduce((sum, trade) => sum + trade.net_pnl, 0)
 
-    if (highConfidencePnl > lowConfidencePnl) {
+    if (highConfidencePnl !== lowConfidencePnl) {
       insights.push({
         id: 'confidence-split',
         title: 'Confidence quality is measurable',
-        finding: 'Trades with confidence 6 or higher are outperforming low-confidence trades.',
-        evidence: `High confidence: ${highConfidence.length} trades, ${round(highConfidencePnl)} net. Low confidence: ${lowConfidence.length} trades, ${round(lowConfidencePnl)} net.`,
+        finding:
+          highConfidencePnl > lowConfidencePnl
+            ? 'Higher-confidence trades are outperforming lower-confidence trades.'
+            : 'Lower-confidence trades are unexpectedly outperforming your higher-confidence trades.',
+        evidence: `Confidence 6-10: ${highConfidence.length} trades, ${round(highConfidencePnl)} net. Confidence 1-5: ${lowConfidence.length} trades, ${round(lowConfidencePnl)} net.`,
         tone: 'neutral',
+      })
+    }
+  }
+
+  if (followedPlanPerformance.length === 2) {
+    const followed = followedPlanPerformance.find((group) => group.name === 'Followed plan')
+    const broken = followedPlanPerformance.find((group) => group.name === 'Broke plan')
+
+    if (followed && broken && followed.netPnl !== broken.netPnl) {
+      insights.push({
+        id: 'plan-discipline',
+        title: 'Plan discipline has a visible payoff',
+        finding:
+          followed.netPnl > broken.netPnl
+            ? 'Trades marked as within plan are outperforming trades that broke process.'
+            : 'Trades marked as outside plan are not the main drag right now. Review whether your plan labels are consistent.',
+        evidence: `Followed plan: ${followed.netPnl.toFixed(2)} net. Broke plan: ${broken.netPnl.toFixed(2)} net.`,
+        tone: followed.netPnl > broken.netPnl ? 'positive' : 'neutral',
       })
     }
   }
@@ -457,46 +869,31 @@ export function buildInsights(trades: TradeRecord[]): InsightCardData[] {
     })
   }
 
-  if (lowRiskReward.length >= 3) {
-    const lowRiskRewardPnl = lowRiskReward.reduce((sum, trade) => sum + trade.net_pnl, 0)
-    if (lowRiskRewardPnl < 0) {
+  if (timeOfDayPerformance.length >= 2) {
+    const ordered = [...timeOfDayPerformance].sort((left, right) => right.netPnl - left.netPnl)
+    const strongest = ordered[0]
+    const weakest = ordered[ordered.length - 1]
+
+    if (strongest && weakest && strongest.name !== weakest.name && strongest.netPnl !== weakest.netPnl) {
       insights.push({
-        id: 'low-rr',
-        title: 'Low R:R trades are not carrying their weight',
-        finding: 'Trades below 1.0 R:R are net negative.',
-        evidence: `${lowRiskReward.length} trades for ${round(lowRiskRewardPnl)} net PnL.`,
-        tone: 'negative',
+        id: 'time-of-day',
+        title: 'Time of day changes your outcomes',
+        finding: `${strongest.name} trades are outperforming ${weakest.name.toLowerCase()} trades in the current scope.`,
+        evidence: `${strongest.name}: ${strongest.netPnl.toFixed(2)} net. ${weakest.name}: ${weakest.netPnl.toFixed(2)} net.`,
+        tone: 'neutral',
       })
     }
-  }
-
-  const sidePerformance = summary.longShortPerformance
-  if (sidePerformance.length === 2 && sidePerformance[0].netPnl !== sidePerformance[1].netPnl) {
-    const strongerSide = [...sidePerformance].sort((left, right) => right.netPnl - left.netPnl)[0]
-    insights.push({
-      id: 'side-performance',
-      title: 'One side currently has the edge',
-      finding: `${strongerSide.name === 'long' ? 'Long' : 'Short'} trades are outperforming the other side.`,
-      evidence: `${strongerSide.trades} trades for ${strongerSide.netPnl.toFixed(2)} net PnL.`,
-      tone: 'neutral',
-    })
   }
 
   return insights.slice(0, 6)
 }
 
-export function buildPreviewTrade(input: TradeInput): TradeRecord {
-  const derived = deriveTradeFields(input)
-  return {
-    id: 'preview',
-    user_id: 'preview',
-    ...input,
-    ...derived,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }
-}
+export { buildPreviewTrade, deriveTradeFields, sanitizeTradeInput }
 
 export function sideLabel(side: TradeSide) {
   return side === 'long' ? 'Long' : 'Short'
+}
+
+export function resultLabel(result: TradeResult) {
+  return result === 'breakeven' ? 'Breakeven' : result === 'win' ? 'Win' : 'Loss'
 }

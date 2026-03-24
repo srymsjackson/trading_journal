@@ -25,6 +25,7 @@ create table if not exists public.trades (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
   trade_date date not null,
+  trade_time time,
   symbol text not null,
   side public.trade_side not null,
   entry_price numeric(14, 4) not null check (entry_price > 0),
@@ -33,19 +34,25 @@ create table if not exists public.trades (
   stop_loss numeric(14, 4),
   take_profit numeric(14, 4),
   fees numeric(14, 4) not null default 0 check (fees >= 0),
+  gross_pnl_override numeric(14, 4),
+  net_pnl_override numeric(14, 4),
   timeframe text not null,
   setup_type text not null,
   confidence_rating smallint not null check (confidence_rating between 1 and 10),
   mistake_flag boolean not null default false,
   mistake_type text,
+  mistake_tags text[] not null default '{}',
   followed_plan boolean not null default true,
   trade_notes text,
   mistake_notes text,
   gross_pnl numeric(14, 4) not null,
   net_pnl numeric(14, 4) not null,
+  risk_amount numeric(14, 4),
+  r_multiple numeric(10, 2),
   risk_reward_ratio numeric(10, 2),
   result public.trade_result not null,
   tags text[] not null default '{}',
+  screenshot_url text,
   screenshot_urls text[] not null default '{}',
   account_label text,
   market_condition text,
@@ -55,11 +62,31 @@ create table if not exists public.trades (
   constraint take_profit_not_equal_entry check (take_profit is null or take_profit <> entry_price)
 );
 
+alter table public.trades add column if not exists trade_time time;
+alter table public.trades add column if not exists mistake_tags text[] not null default '{}';
+alter table public.trades add column if not exists risk_amount numeric(14, 4);
+alter table public.trades add column if not exists r_multiple numeric(10, 2);
+alter table public.trades add column if not exists gross_pnl_override numeric(14, 4);
+alter table public.trades add column if not exists net_pnl_override numeric(14, 4);
+alter table public.trades add column if not exists screenshot_url text;
+
+update public.trades
+set mistake_tags = case
+  when coalesce(array_length(mistake_tags, 1), 0) = 0 and mistake_type is not null then array[mistake_type]
+  else mistake_tags
+end;
+
+update public.trades
+set screenshot_url = coalesce(screenshot_url, screenshot_urls[1])
+where screenshot_url is null
+  and coalesce(array_length(screenshot_urls, 1), 0) > 0;
+
 create index if not exists trades_user_date_idx on public.trades (user_id, trade_date desc);
 create index if not exists trades_user_setup_idx on public.trades (user_id, setup_type);
 create index if not exists trades_user_timeframe_idx on public.trades (user_id, timeframe);
 create index if not exists trades_user_mistake_idx on public.trades (user_id, mistake_flag);
 create index if not exists trades_user_symbol_idx on public.trades (user_id, symbol);
+create index if not exists trades_user_market_condition_idx on public.trades (user_id, market_condition);
 
 drop trigger if exists trades_set_updated_at on public.trades;
 create trigger trades_set_updated_at
