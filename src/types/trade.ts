@@ -1,3 +1,5 @@
+import type { ImportSource, ImportStatus } from './import'
+
 export type TradeSide = 'long' | 'short'
 export type TradeResult = 'win' | 'loss' | 'breakeven'
 export type DatePreset = 'all' | '7d' | '30d' | 'thisMonth' | 'previousMonth' | 'custom'
@@ -49,6 +51,13 @@ export interface TradeRecord extends TradeInput {
   r_multiple: number | null
   risk_reward_ratio: number | null
   result: TradeResult
+  import_source: ImportSource | null
+  import_status: ImportStatus | null
+  external_trade_key: string | null
+  external_account_id: string | null
+  imported_at: string | null
+  last_synced_at: string | null
+  is_auto_imported: boolean
   created_at: string
   updated_at: string
 }

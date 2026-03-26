@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { SectionHeader } from '../components/SectionHeader'
+import { ImportSourceBadge } from '../components/import/ImportSourceBadge'
+import { SourceExecutionViewer } from '../components/import/SourceExecutionViewer'
 import { StatusBadge } from '../components/StatusBadge'
 import { useAuth } from '../hooks/useAuth'
 import { useTradeWorkspace } from '../hooks/useTradeWorkspace'
@@ -86,6 +88,7 @@ export function TradeDetailPage() {
       <section className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_380px]">
         <div className="panel-strong p-6">
           <div className="flex flex-wrap gap-2">
+            <ImportSourceBadge trade={trade} />
             <StatusBadge label={trade.result} tone={trade.result === 'win' ? 'positive' : trade.result === 'loss' ? 'negative' : 'neutral'} />
             <StatusBadge label={trade.side} tone="neutral" />
             <StatusBadge label={`Confidence ${trade.confidence_rating}`} tone="neutral" />
@@ -122,6 +125,7 @@ export function TradeDetailPage() {
             <ReviewBlock title="Mistake tags" content={trade.mistake_tags.length > 0 ? trade.mistake_tags.join(', ') : 'No mistake tags recorded.'} />
             <ReviewBlock title="Mistake notes" content={trade.mistake_notes ?? 'No mistake notes recorded.'} />
             <ReviewBlock title="Screenshot" content={trade.screenshot_url ?? 'No screenshot URL recorded.'} />
+            {trade.is_auto_imported && user ? <SourceExecutionViewer tradeId={trade.id} userId={user.id} /> : null}
           </div>
         </div>
 

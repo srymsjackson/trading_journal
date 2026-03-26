@@ -1,7 +1,47 @@
+import { useState } from 'react'
 import { SectionHeader } from '../components/SectionHeader'
+import { CsvImportPanel } from '../components/import/CsvImportPanel'
+import { TradovateImportPanel } from '../components/import/TradovateImportPanel'
+import { useAuth } from '../hooks/useAuth'
+import { useTradeWorkspace } from '../hooks/useTradeWorkspace'
 import { env, isSupabaseConfigured } from '../lib/env'
+import { deleteAllTrades } from '../services/trades'
 
 export function SettingsPage() {
+  const { user } = useAuth()
+  const { refresh } = useTradeWorkspace()
+  const [clearingTrades, setClearingTrades] = useState(false)
+  const [clearTradesStatus, setClearTradesStatus] = useState<string | null>(null)
+  const [clearTradesError, setClearTradesError] = useState<string | null>(null)
+
+  async function handleClearTrades() {
+    if (!user) {
+      return
+    }
+
+    const confirmed = window.confirm(
+      'Delete all trades for this account? This removes manual and imported trades so you can retest imports from a clean state.',
+    )
+
+    if (!confirmed) {
+      return
+    }
+
+    setClearingTrades(true)
+    setClearTradesStatus(null)
+    setClearTradesError(null)
+
+    try {
+      await deleteAllTrades(user.id)
+      await refresh()
+      setClearTradesStatus('All trades were deleted.')
+    } catch (error) {
+      setClearTradesError(error instanceof Error ? error.message : 'Unable to clear trades.')
+    } finally {
+      setClearingTrades(false)
+    }
+  }
+
   return (
     <div className="grid gap-6">
       <SectionHeader
@@ -40,6 +80,40 @@ export function SettingsPage() {
           <p className="mt-5 text-sm leading-6 text-text-muted">
             Add these values to a local .env file in the project root. Then run the SQL schema and policies from the Supabase folder before entering trades.
           </p>
+        </div>
+
+        <div className="panel p-6 xl:col-span-2">
+          <p className="text-xs uppercase tracking-[0.22em] text-accent">CSV import</p>
+          {user ? <CsvImportPanel userId={user.id} onImported={refresh} /> : null}
+        </div>
+
+        <div className="panel p-6 xl:col-span-2">
+          <p className="text-xs uppercase tracking-[0.22em] text-accent">Tradovate import</p>
+          {user ? <TradovateImportPanel userId={user.id} onImported={refresh} /> : null}
+        </div>
+
+        <div className="panel p-6 xl:col-span-2">
+          <p className="text-xs uppercase tracking-[0.22em] text-warning">Testing reset</p>
+          <div className="mt-5 rounded-2xl border border-warning/30 bg-warning/10 p-4">
+            <p className="text-sm text-text">Clear all trades</p>
+            <p className="mt-2 text-sm leading-6 text-text-muted">
+              This deletes every trade for your account, including manual trades and imported trades, so you can test Tradovate imports against a clean journal.
+            </p>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              className="rounded-2xl bg-negative px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+              type="button"
+              onClick={() => {
+                void handleClearTrades()
+              }}
+              disabled={!user || clearingTrades}
+            >
+              {clearingTrades ? 'Clearing trades...' : 'Clear all trades'}
+            </button>
+          </div>
+          {clearTradesStatus ? <p className="mt-4 rounded-2xl border border-positive/40 bg-positive/10 px-4 py-3 text-sm text-positive">{clearTradesStatus}</p> : null}
+          {clearTradesError ? <p className="mt-4 rounded-2xl border border-negative/40 bg-negative/10 px-4 py-3 text-sm text-negative">{clearTradesError}</p> : null}
         </div>
 
         <div className="panel p-6 xl:col-span-2">

@@ -7,6 +7,7 @@ const navigation = [
   { to: '/trades/new', label: 'New trade' },
   { to: '/insights', label: 'Insights' },
   { to: '/mistakes', label: 'Mistakes' },
+  { to: '/imports', label: 'Imports' },
   { to: '/settings', label: 'Settings' },
 ]
 

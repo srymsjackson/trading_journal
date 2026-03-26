@@ -10,6 +10,7 @@ import { TradeDetailPage } from '../pages/TradeDetailPage'
 import { EditTradePage } from '../pages/EditTradePage'
 import { InsightsPage } from '../pages/InsightsPage'
 import { MistakesPage } from '../pages/MistakesPage'
+import { ImportsPage } from '../pages/ImportsPage'
 import { SettingsPage } from '../pages/SettingsPage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 
@@ -34,6 +35,7 @@ export function AppRouter() {
         <Route path="/trades/:id/edit" element={<EditTradePage />} />
         <Route path="/insights" element={<InsightsPage />} />
         <Route path="/mistakes" element={<MistakesPage />} />
+        <Route path="/imports" element={<ImportsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
 

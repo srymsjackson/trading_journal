@@ -299,6 +299,13 @@ export function buildPreviewTrade(input: TradeInput): TradeRecord {
     ...createDefaultTradeInput(),
     ...sanitized,
     ...derived,
+    import_source: null,
+    import_status: null,
+    external_trade_key: null,
+    external_account_id: null,
+    imported_at: null,
+    last_synced_at: null,
+    is_auto_imported: false,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }

@@ -141,6 +141,13 @@ function hydrateTrade(row: Record<string, unknown>): TradeRecord {
     screenshot_urls: screenshotUrl ? [screenshotUrl] : screenshotUrls,
     account_label: (row.account_label as string | null) ?? null,
     market_condition: (row.market_condition as string | null) ?? null,
+    import_source: (row.import_source as TradeRecord['import_source']) ?? null,
+    import_status: (row.import_status as TradeRecord['import_status']) ?? null,
+    external_trade_key: (row.external_trade_key as string | null) ?? null,
+    external_account_id: (row.external_account_id as string | null) ?? null,
+    imported_at: (row.imported_at as string | null) ?? null,
+    last_synced_at: (row.last_synced_at as string | null) ?? null,
+    is_auto_imported: Boolean(row.is_auto_imported),
     created_at: String(row.created_at),
     updated_at: String(row.updated_at),
   }
@@ -237,6 +244,15 @@ export async function updateTrade(id: string, userId: string, input: TradeInput)
 export async function deleteTrade(id: string, userId: string) {
   const supabase = requireSupabaseClient()
   const { error } = await supabase.from('trades').delete().eq('id', id).eq('user_id', userId)
+
+  if (error) {
+    throw error
+  }
+}
+
+export async function deleteAllTrades(userId: string) {
+  const supabase = requireSupabaseClient()
+  const { error } = await supabase.from('trades').delete().eq('user_id', userId)
 
   if (error) {
     throw error

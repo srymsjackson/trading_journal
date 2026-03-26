@@ -1,6 +1,8 @@
+const importMetaEnv = (import.meta as { env?: Record<string, string | undefined> }).env
+
 export const env = {
-  supabaseUrl: import.meta.env.VITE_SUPABASE_URL?.trim() ?? '',
-  supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? '',
+  supabaseUrl: importMetaEnv?.VITE_SUPABASE_URL?.trim() ?? '',
+  supabaseAnonKey: importMetaEnv?.VITE_SUPABASE_ANON_KEY?.trim() ?? '',
 }
 
 export const isSupabaseConfigured =
